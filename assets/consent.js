@@ -33,7 +33,12 @@
   });
   if (stored === 'granted') gtag('consent', 'update', { analytics_storage: 'granted' });
 
-  if (GTM_ID) {
+  // Consent Mode "basic": Google Tag Manager loads only after the visitor accepts,
+  // now or on an earlier visit, so nothing reaches Google before that.
+  var gtmLoaded = false;
+  function loadGtm() {
+    if (gtmLoaded || !GTM_ID) return;
+    gtmLoaded = true;
     window.dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' });
     var gtm = document.createElement('script');
     gtm.async = true;
@@ -55,6 +60,7 @@
   function apply(choice) {
     if (choice === 'granted') {
       gtag('consent', 'update', { analytics_storage: 'granted' });
+      loadGtm();
       loadClarity();
     } else {
       gtag('consent', 'update', { analytics_storage: 'denied' });
@@ -62,7 +68,7 @@
     }
   }
 
-  if (stored === 'granted') loadClarity();
+  if (stored === 'granted') { loadGtm(); loadClarity(); }
 
   var banner = null;
   function close() {

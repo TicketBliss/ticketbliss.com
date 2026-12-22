@@ -30,7 +30,6 @@
     ad_user_data: 'denied',
     ad_personalization: 'denied'
   });
-  if (stored === 'granted') gtag('consent', 'update', { analytics_storage: 'granted' });
 
   // Consent Mode "basic": Google Tag Manager loads only after the visitor accepts,
   // now or on an earlier visit, so nothing reaches Google before that.
@@ -74,10 +73,10 @@
 
   // Withdrawal: remove first-party analytics cookies for this host and its parent domains.
   function clearAnalyticsCookies() {
-    var names = ['_ga', '_clck', '_clsk'];
+    var names = ['_ga', '_gid', '_gat', '_clck', '_clsk'];
     document.cookie.split(';').forEach(function (c) {
       var n = c.split('=')[0].replace(/^\s+/, '');
-      if (n.indexOf('_ga_') === 0 && names.indexOf(n) < 0) names.push(n);
+      if ((n.indexOf('_ga_') === 0 || n.indexOf('_gat_') === 0) && names.indexOf(n) < 0) names.push(n);
     });
     var parts = location.hostname.split('.');
     var domains = [null];
@@ -144,16 +143,20 @@
   }
 
   // A choice made in another tab applies here too.
-  window.addEventListener('storage', function (e) {
-    if (e.key !== null && e.key !== KEY) return;
+  function syncFromStorage() {
     var next = readChoice();
     var was = stored;
     if (next === was) return;
     stored = next;
-    if (next) close();
     if (was === 'granted' && next !== 'granted') { withdraw(); return; }
-    if (next === 'granted') apply('granted');
-    else if (next === 'denied') apply('denied');
+    if (next) { close(); apply(next); } else show(false);
+  }
+  window.addEventListener('storage', function (e) {
+    if (e.key === null || e.key === KEY) syncFromStorage();
+  });
+  // Pages restored from the back-forward cache never receive the storage event.
+  window.addEventListener('pageshow', function (e) {
+    if (e.persisted) syncFromStorage();
   });
 
   function init() {

@@ -96,3 +96,6 @@ a:focus-visible, button:focus-visible { outline: 3px solid var(--brand-accent); 
 @media (prefers-reduced-motion: reduce) {
   .stage-inner { animation: none; }
 }
+
+/* The page body takes focus when the cookie banner closes with no "Cookie settings" link to return to. */
+main:focus{outline:none}

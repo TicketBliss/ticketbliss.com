@@ -28,12 +28,15 @@
     analytics_storage: 'denied',
     ad_storage: 'denied',
     ad_user_data: 'denied',
-    ad_personalization: 'denied',
-    wait_for_update: 500
+    ad_personalization: 'denied'
   });
-  if (stored === 'granted') gtag('consent', 'update', { analytics_storage: 'granted' });
 
-  if (GTM_ID) {
+  // Consent Mode "basic": Google Tag Manager loads only after the visitor accepts,
+  // now or on an earlier visit, so nothing reaches Google before that.
+  var gtmLoaded = false;
+  function loadGtm() {
+    if (gtmLoaded || !GTM_ID) return;
+    gtmLoaded = true;
     window.dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' });
     var gtm = document.createElement('script');
     gtm.async = true;
@@ -47,7 +50,7 @@
     clarityLoaded = true;
     (function (c, l, a, r, i, t, y) {
       c[a] = c[a] || function () { (c[a].q = c[a].q || []).push(arguments); };
-      t = l.createElement(r); t.async = 1; t.src = 'https://www.clarity.ms/tag/' + i;
+      t = l.createElement(r); t.async = 1; t.src = 'https://www.clarity.ms/tag/' + encodeURIComponent(i);
       y = l.getElementsByTagName(r)[0]; y.parentNode.insertBefore(t, y);
     })(window, document, 'clarity', 'script', CLARITY_ID);
   }
@@ -55,14 +58,41 @@
   function apply(choice) {
     if (choice === 'granted') {
       gtag('consent', 'update', { analytics_storage: 'granted' });
+      loadGtm();
       loadClarity();
+      if (CLARITY_ID && typeof window.clarity === 'function') {
+        window.clarity('consentv2', { ad_Storage: 'denied', analytics_Storage: 'granted' });
+      }
     } else {
       gtag('consent', 'update', { analytics_storage: 'denied' });
       if (clarityLoaded && typeof window.clarity === 'function') window.clarity('consent', false);
     }
   }
 
-  if (stored === 'granted') loadClarity();
+  if (stored === 'granted') apply('granted');
+
+  // Withdrawal: remove first-party analytics cookies for this host and its parent domains.
+  function clearAnalyticsCookies() {
+    var names = ['_ga', '_gid', '_gat', '_clck', '_clsk'];
+    document.cookie.split(';').forEach(function (c) {
+      var n = c.split('=')[0].replace(/^\s+/, '');
+      if ((n.indexOf('_ga_') === 0 || n.indexOf('_gat_') === 0) && names.indexOf(n) < 0) names.push(n);
+    });
+    var parts = location.hostname.split('.');
+    var domains = [null];
+    for (var i = 0; i <= parts.length - 2; i++) domains.push(parts.slice(i).join('.'));
+    names.forEach(function (n) {
+      domains.forEach(function (d) {
+        document.cookie = n + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0; path=/' +
+          (d ? '; domain=' + d : '');
+      });
+    });
+  }
+  function withdraw() {
+    apply('denied');
+    clearAnalyticsCookies();
+    window.location.reload();
+  }
 
   var banner = null;
   function close() {
@@ -70,9 +100,12 @@
     banner = null;
   }
   function choose(choice) {
+    var was = stored;
+    stored = choice;
     saveChoice(choice);
-    apply(choice);
     close();
+    if (was === 'granted' && choice === 'denied') { withdraw(); return; }
+    apply(choice);
   }
   function button(label, kind, choice) {
     var b = document.createElement('button');
@@ -83,7 +116,7 @@
     return b;
   }
   function show(focus) {
-    if (banner) return;
+    if (banner || (!GTM_ID && !CLARITY_ID)) return;
     banner = document.createElement('div');
     banner.className = 'consent-banner';
     banner.setAttribute('role', 'dialog');
@@ -108,6 +141,23 @@
     document.body.appendChild(banner);
     if (focus) accept.focus();
   }
+
+  // A choice made in another tab applies here too.
+  function syncFromStorage() {
+    var next = readChoice();
+    var was = stored;
+    if (next === was) return;
+    stored = next;
+    if (was === 'granted' && next !== 'granted') { withdraw(); return; }
+    if (next) { close(); apply(next); } else show(false);
+  }
+  window.addEventListener('storage', function (e) {
+    if (e.key === null || e.key === KEY) syncFromStorage();
+  });
+  // Pages restored from the back-forward cache never receive the storage event.
+  window.addEventListener('pageshow', function (e) {
+    if (e.persisted) syncFromStorage();
+  });
 
   function init() {
     if (!stored) show(false);

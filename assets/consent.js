@@ -47,10 +47,30 @@
     document.head.appendChild(gtm);
   }
 
+  // Calling clarity('consent', false) (or 'stop') makes the real Clarity tag upload its buffer once, within a few
+  // milliseconds (measured with the live tag: one POST to *.clarity.ms/collect right after Decline, in every run).
+  // Clarity documents no call that stops without uploading. This page's own network calls are ours to control, so
+  // from the moment of withdrawal, anything this page sends to *.clarity.ms (sendBeacon, fetch, XHR) is dropped
+  // until the page reloads. The wrappers are installed just before the Clarity script is added, so they are in place
+  // before Clarity takes its own references to these functions; they pass everything else through untouched.
+  // Not covered: image pixels (new Image().src) and requests made from a Web Worker. The live tag uses neither for its
+  // upload (measured), but a future tag version could.
+  var dropClarity = false;
+  function isClarity(u) { try { return /(^|\.)clarity\.ms$/.test(new URL(String(u && u.url ? u.url : u), location.href).hostname); } catch (e) { return false; } }
+  function guardClarityNetwork() {
+    var sb = navigator.sendBeacon;
+    if (sb) navigator.sendBeacon = function (u) { if (dropClarity && isClarity(u)) return true; return sb.apply(navigator, arguments); };
+    var f = window.fetch;
+    if (f) window.fetch = function (u) { if (dropClarity && isClarity(u)) return Promise.resolve(new Response(null, { status: 204 })); return f.apply(window, arguments); };
+    var xo = XMLHttpRequest.prototype.open, xs = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (m, u) { this.__clarityDrop = isClarity(u); return xo.apply(this, arguments); };
+    XMLHttpRequest.prototype.send = function () { if (dropClarity && this.__clarityDrop) return; return xs.apply(this, arguments); };
+  }
   var clarityLoaded = false;
   function loadClarity() {
     if (clarityLoaded || !CLARITY_ID) return;
     clarityLoaded = true;
+    guardClarityNetwork();
     (function (c, l, a, r, i, t, y) {
       c[a] = c[a] || function () { (c[a].q = c[a].q || []).push(arguments); };
       t = l.createElement(r); t.async = 1; t.src = 'https://www.clarity.ms/tag/' + encodeURIComponent(i);
@@ -95,13 +115,20 @@
   // The scripts are already running in this page and cannot be unloaded. Stop them first, so neither can
   // send a last ping or flush on the way out, then clear what they set and reload without them.
   function withdraw() {
-    GA_IDS.forEach(function (id) { window['ga-disable-' + id] = true; });
-    if (clarityLoaded && typeof window.clarity === 'function') {
-      try { window.clarity('stop'); } catch (e) { /* ignore */ }
+    dropClarity = true; // first: nothing for Clarity leaves this page from here on
+    // Whatever a tag does or throws, the cookies are cleared and the page reloads without it.
+    try {
+      GA_IDS.forEach(function (id) { window['ga-disable-' + id] = true; });
+      if (clarityLoaded && typeof window.clarity === 'function') {
+        try { window.clarity('stop'); } catch (e) { /* ignore */ }
+      }
+      apply('denied');
+    } catch (e) {
+      /* a tag that throws must not stop the withdrawal */
+    } finally {
+      clearAnalyticsCookies();
+      window.location.reload();
     }
-    apply('denied');
-    clearAnalyticsCookies();
-    window.location.reload();
   }
 
   var banner = null;
